@@ -6,24 +6,48 @@ from typing import Any, Dict, List, Optional
 
 import steamspypi
 
+# Label for the text below the banner on the store page.
+GAME_HEADER_LABEL = 'short_description'
+# Label for the text in the section called 'About the game' on the store page.
+GAME_DESCRIPTION_LABEL = 'about_the_game'
+# Label for:
+# - any text ABOVE the section called 'About the game', e.g. an advertisement for another game by the same dev,
+# - a separator, typically: '<br><h1>About the Game</h1>'
+# - the text in the section called 'About the game' on the store page.
+GAME_DETAILED_DESCRIPTION_LABEL = 'detailed_description'
 
-def get_app_details_folder() -> str:
+
+def get_app_details_folder(appdetails_folder: Optional[str] = None) -> str:
+    if appdetails_folder:
+        return appdetails_folder
+
     env_folder = os.environ.get('STEAM_API_APPDETAILS_FOLDER')
     if env_folder:
         return env_folder
 
-    return os.path.join('..', 'steam-api', 'data', 'appdetails') + os.sep
+    return os.path.join('..', 'steam-api', 'data', 'appdetails')
 
 
-def get_app_details_file_name(app_id: int) -> str:
+def get_app_details_file_name(
+    app_id: int,
+    appdetails_folder: Optional[str] = None,
+) -> str:
     base_file_name = 'appID_' + str(app_id) + '.json'
-    app_details_file_name = get_app_details_folder() + base_file_name
 
-    return app_details_file_name
+    return os.path.join(
+        get_app_details_folder(appdetails_folder),
+        base_file_name,
+    )
 
 
-def load_app_details(app_id: int) -> Dict[str, Any]:
-    with open(get_app_details_file_name(app_id), encoding='utf8') as f:
+def load_app_details(
+    app_id: int,
+    appdetails_folder: Optional[str] = None,
+) -> Any:
+    with open(
+        get_app_details_file_name(app_id, appdetails_folder),
+        encoding='utf8',
+    ) as f:
         app_details = json.load(f)
 
     return app_details
@@ -59,9 +83,198 @@ def get_txt_output_file_name(description_label: Optional[str] = None) -> str:
     return output_text_file_name
 
 
+def supports_english(supported_languages: str) -> bool:
+    return 'English' in re.split(r'\W+', supported_languages)
+
+
+def _record_error(
+    app_id_errors: List[int],
+    app_id: int,
+    verbose: bool,
+    message: str,
+) -> None:
+    app_id_errors.append(app_id)
+    if verbose:
+        print(message)
+
+
+def _warn(verbose: bool, message: str) -> None:
+    if verbose:
+        print(message)
+
+
+def _get_description_fields(
+    app_id: int,
+    app_name: str,
+    app_details: Dict[str, Any],
+    verbose: bool,
+    app_id_errors: List[int],
+) -> Optional[tuple[str, str, str]]:
+    try:
+        fields = (
+            app_details[GAME_HEADER_LABEL],
+            app_details[GAME_DESCRIPTION_LABEL],
+            app_details[GAME_DETAILED_DESCRIPTION_LABEL],
+        )
+    except KeyError:
+        _record_error(
+            app_id_errors,
+            app_id,
+            verbose,
+            f'Missing description for appID = {app_id} ({app_name})',
+        )
+        return None
+
+    if verbose and fields[1] != fields[2]:
+        print(f'Descriptions differ for appID = {app_id} ({app_name})')
+
+    return fields
+
+
+def _get_game_name(
+    app_id: int,
+    app_details: Any,
+    verbose: bool,
+    app_id_errors: List[int],
+) -> Optional[str]:
+    if not isinstance(app_details, dict):
+        _record_error(
+            app_id_errors,
+            app_id,
+            verbose,
+            f'Invalid app details for appID = {app_id}',
+        )
+        return None
+
+    try:
+        app_name = app_details['name']
+    except KeyError:
+        _record_error(
+            app_id_errors,
+            app_id,
+            verbose,
+            f'Name not found for appID = {app_id}',
+        )
+        return None
+
+    try:
+        app_type = app_details['type']
+    except KeyError:
+        _record_error(
+            app_id_errors,
+            app_id,
+            verbose,
+            f'Missing type for appID = {app_id} ({app_name})',
+        )
+        return None
+
+    if app_type != 'game':
+        return None
+
+    return app_name
+
+
+def _is_english_game(
+    app_id: int,
+    app_name: str,
+    app_details: Dict[str, Any],
+    verbose: bool,
+    app_id_errors: List[int],
+) -> bool:
+    try:
+        supported_languages = app_details['supported_languages']
+    except KeyError:
+        _record_error(
+            app_id_errors,
+            app_id,
+            verbose,
+            'Missing information regarding language support for appID = {} ({})'.format(
+                app_id,
+                app_name,
+            ),
+        )
+        return False
+
+    if not supports_english(supported_languages):
+        _warn(verbose, f'English not supported for appID = {app_id} ({app_name})')
+        return False
+
+    return True
+
+
+def _get_genres(
+    app_details: Dict[str, Any],
+    app_id: int,
+    app_name: str,
+    verbose: bool,
+) -> List[str]:
+    try:
+        return [genre['description'] for genre in app_details['genres']]
+    except KeyError:
+        _warn(verbose, f'Missing genre description for appID = {app_id} ({app_name})')
+        return []
+
+
+def _get_categories(
+    app_details: Dict[str, Any],
+    app_id: int,
+    app_name: str,
+    verbose: bool,
+) -> List[str]:
+    try:
+        return [
+            category['description'] for category in app_details['categories']
+        ]
+    except KeyError:
+        _warn(verbose, f'Missing category description for appID = {app_id} ({app_name})')
+        return []
+
+
+def parse_app_details(
+    app_id: int,
+    app_details: Any,
+    verbose: bool = True,
+    app_id_errors: Optional[List[int]] = None,
+) -> Optional[Dict[str, Any]]:
+    if app_id_errors is None:
+        app_id_errors = []
+
+    app_name = _get_game_name(app_id, app_details, verbose, app_id_errors)
+    if app_name is None:
+        return None
+
+    if not _is_english_game(app_id, app_name, app_details, verbose, app_id_errors):
+        return None
+
+    fields = _get_description_fields(
+        app_id,
+        app_name,
+        app_details,
+        verbose,
+        app_id_errors,
+    )
+    if fields is None:
+        return None
+
+    app_header, app_description, app_detailed_description = fields
+
+    if not (app_header + app_description + app_detailed_description).strip():
+        return None
+
+    return {
+        'name': app_name,
+        'header': app_header,
+        'description': app_description,
+        'detailed_description': app_detailed_description,
+        'genres': _get_genres(app_details, app_id, app_name, verbose),
+        'categories': _get_categories(app_details, app_id, app_name, verbose),
+    }
+
+
 def aggregate_game_descriptions_from_steam_data(
     output_filename: Optional[str] = None,
     verbose: bool = True,
+    appdetails_folder: Optional[str] = None,
 ) -> Dict[str, Dict[str, Any]]:
     # Code inspired from: https://github.com/woctezuma/steam-api/blob/master/aggregate_game_text_descriptions.py
 
@@ -75,123 +288,21 @@ def aggregate_game_descriptions_from_steam_data(
     # Variable used for debugging
     app_id_errors: List[int] = []
 
-    # Label for the text below the banner on the store page.
-    game_header_label = 'short_description'
-    # Label for the text in the section called 'About the game' on the store page
-    game_description_label = 'about_the_game'
-    # Label for:
-    # - any text ABOVE the section called 'About the game', e.g. an advertisement for another game by the same dev,
-    # - a separator, typically: '<br><h1>About the Game</h1>'
-    # - the text in the section called 'About the game' on the store page.
-    game_detailed_description_label = 'detailed_description'
-
-    for app_id in sorted(get_steamspy_catalog(), key=int):
+    for app_id in sorted(get_steamspy_catalog()):
         try:
-            app_details = load_app_details(app_id)
+            app_details = load_app_details(app_id, appdetails_folder)
         except FileNotFoundError:
-            if verbose:
-                print(f'App details not found for appID = {app_id}')
-                app_id_errors.append(app_id)
+            _record_error(
+                app_id_errors,
+                app_id,
+                verbose,
+                f'App details not found for appID = {app_id}',
+            )
             continue
 
-        try:
-            app_name = app_details['name']
-        except KeyError:
-            if verbose:
-                print(f'Name not found for appID = {app_id}')
-                app_id_errors.append(app_id)
-            continue
-        except TypeError:
-            if verbose:
-                print(f'File empty for appID = {app_id}')
-                app_id_errors.append(app_id)
-            continue
-
-        try:
-            app_type = app_details['type']
-        except KeyError:
-            if verbose:
-                print(f'Missing type for appID = {app_id} ({app_name})')
-                app_id_errors.append(app_id)
-            continue
-
-        if app_type == 'game':
-            try:
-                supported_languages = app_details['supported_languages']
-            except KeyError:
-                if verbose:
-                    print(
-                        'Missing information regarding language support for appID = {} ({})'.format(
-                            app_id,
-                            app_name,
-                        ),
-                    )
-                    app_id_errors.append(app_id)
-                continue
-
-            parsed_supported_languages = re.split(r'\W+', supported_languages)
-            if 'English' in parsed_supported_languages:
-                app_header = app_details[game_header_label]
-                app_description = app_details[game_description_label]
-                app_detailed_description = app_details[game_detailed_description_label]
-
-                if verbose and app_description != app_detailed_description:
-                    print(
-                        'Descriptions differ for appID = {} ({})'.format(
-                            app_id,
-                            app_name,
-                        ),
-                    )
-
-                app_text = (
-                    app_header + ' ' + app_description + ' ' + app_detailed_description
-                )
-                app_text = app_text.strip()
-
-                try:
-                    app_genres = [
-                        genre['description'] for genre in app_details['genres']
-                    ]
-                except KeyError:
-                    print(
-                        'Missing genre description for appID = {} ({})'.format(
-                            app_id,
-                            app_name,
-                        ),
-                    )
-                    app_genres = []
-
-                try:
-                    app_categories = [
-                        categorie['description']
-                        for categorie in app_details['categories']
-                    ]
-                except KeyError:
-                    print(
-                        'Missing categorie description for appID = {} ({})'.format(
-                            app_id,
-                            app_name,
-                        ),
-                    )
-                    app_categories = []
-
-                if len(app_text) > 0:
-                    aggregate[app_id] = {}
-                    aggregate[app_id]['name'] = app_name
-                    aggregate[app_id]['header'] = app_header
-                    aggregate[app_id]['description'] = app_description
-                    aggregate[app_id]['detailed_description'] = app_detailed_description
-                    aggregate[app_id]['genres'] = app_genres
-                    aggregate[app_id]['categories'] = app_categories
-            else:
-                if verbose:
-                    print(
-                        'English not supported for appID = {} ({})'.format(
-                            app_id,
-                            app_name,
-                        ),
-                    )
-                continue
+        entry = parse_app_details(app_id, app_details, verbose, app_id_errors)
+        if entry is not None:
+            aggregate[str(app_id)] = entry
 
     if verbose:
         print(
@@ -319,19 +430,30 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def main(use_model_token_delimiters: bool = True) -> None:
-    aggregate_game_descriptions_from_steam_data()
+def main(
+    use_model_token_delimiters: bool = True,
+    label: Optional[str] = None,
+    appdetails_folder: Optional[str] = None,
+) -> None:
+    aggregate_game_descriptions_from_steam_data(
+        appdetails_folder=appdetails_folder,
+    )
+
     labels = ['header', 'description', 'detailed_description']
-    for label in labels:
+    if label is not None:
+        labels = [label]
+
+    for description_label in labels:
         concatenate_description_data(
-            description_label=label,
+            description_label=description_label,
             use_model_token_delimiters=use_model_token_delimiters,
         )
-    return
 
 
 if __name__ == '__main__':
     args = parse_args()
-    if args.appdetails_folder:
-        os.environ['STEAM_API_APPDETAILS_FOLDER'] = args.appdetails_folder
-    main(use_model_token_delimiters=not args.no_delimiters)
+    main(
+        use_model_token_delimiters=not args.no_delimiters,
+        label=args.label,
+        appdetails_folder=args.appdetails_folder,
+    )
