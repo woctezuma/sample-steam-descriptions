@@ -1,56 +1,54 @@
+import argparse
 import json
+import os
 import re
+from typing import Any, Dict, List, Optional
 
 import steamspypi
 
 
-def get_pycharm_project_root():
-    pycharm_project_root = '../'
+def get_app_details_folder() -> str:
+    env_folder = os.environ.get('STEAM_API_APPDETAILS_FOLDER')
+    if env_folder:
+        return env_folder
 
-    return pycharm_project_root
-
-
-def get_app_details_folder():
-    base_folder_name = 'steam-api/data/appdetails/'
-    app_details_folder = get_pycharm_project_root() + base_folder_name
-
-    return app_details_folder
+    return os.path.join('..', 'steam-api', 'data', 'appdetails') + os.sep
 
 
-def get_app_details_file_name(app_id):
+def get_app_details_file_name(app_id: int) -> str:
     base_file_name = 'appID_' + str(app_id) + '.json'
     app_details_file_name = get_app_details_folder() + base_file_name
 
     return app_details_file_name
 
 
-def load_app_details(app_id):
+def load_app_details(app_id: int) -> Dict[str, Any]:
     with open(get_app_details_file_name(app_id), encoding='utf8') as f:
         app_details = json.load(f)
 
     return app_details
 
 
-def get_steamspy_catalog():
+def get_steamspy_catalog() -> set[int]:
     steamspy_data = steamspypi.load()
     steamspy_catalog = {int(app_id) for app_id in steamspy_data}
 
     return steamspy_catalog
 
 
-def get_data_folder():
+def get_data_folder() -> str:
     data_folder = 'data/'
 
     return data_folder
 
 
-def get_json_aggregate_file_name():
+def get_json_aggregate_file_name() -> str:
     aggregate_file_name = get_data_folder() + 'aggregate.json'
 
     return aggregate_file_name
 
 
-def get_txt_output_file_name(description_label=None):
+def get_txt_output_file_name(description_label: Optional[str] = None) -> str:
     if description_label is None:
         description_label = 'description'
 
@@ -61,7 +59,10 @@ def get_txt_output_file_name(description_label=None):
     return output_text_file_name
 
 
-def aggregate_game_descriptions_from_steam_data(output_filename=None, verbose=True):
+def aggregate_game_descriptions_from_steam_data(
+    output_filename: Optional[str] = None,
+    verbose: bool = True,
+) -> Dict[str, Dict[str, Any]]:
     # Code inspired from: https://github.com/woctezuma/steam-api/blob/master/aggregate_game_text_descriptions.py
 
     print('Aggregating game descriptions into a JSON file')
@@ -69,10 +70,10 @@ def aggregate_game_descriptions_from_steam_data(output_filename=None, verbose=Tr
     if output_filename is None:
         output_filename = get_json_aggregate_file_name()
 
-    aggregate = {}
+    aggregate: Dict[str, Dict[str, Any]] = {}
 
     # Variable used for debugging
-    app_id_errors = []
+    app_id_errors: List[int] = []
 
     # Label for the text below the banner on the store page.
     game_header_label = 'short_description'
@@ -204,13 +205,13 @@ def aggregate_game_descriptions_from_steam_data(output_filename=None, verbose=Tr
     return aggregate
 
 
-def get_line_separator():
+def get_line_separator() -> str:
     line_separator = '\n'
 
     return line_separator
 
 
-def trim_description_content(description_content):
+def trim_description_content(description_content: str) -> str:
     # Remove empty lines
 
     line_separator = get_line_separator()
@@ -226,25 +227,25 @@ def trim_description_content(description_content):
     return trimmed_description_content
 
 
-def get_model_token_start():
+def get_model_token_start() -> str:
     model_token_start = '<|startoftext|>'
 
     return model_token_start
 
 
-def get_model_token_end():
+def get_model_token_end() -> str:
     model_token_end = '<|endoftext|>'
 
     return model_token_end
 
 
 def concatenate_description_data(
-    output_file_name=None,
-    aggregate=None,
-    description_label=None,
-    use_model_token_delimiters=True,
-    remove_empty_lines=True,
-):
+    output_file_name: Optional[str] = None,
+    aggregate: Optional[Dict[str, Dict[str, Any]]] = None,
+    description_label: Optional[str] = None,
+    use_model_token_delimiters: bool = True,
+    remove_empty_lines: bool = True,
+) -> None:
     print('Concatenating game descriptions into a TXT file')
 
     if aggregate is None:
@@ -260,7 +261,7 @@ def concatenate_description_data(
     if output_file_name is None:
         output_file_name = get_txt_output_file_name(description_label)
 
-    store_descriptions = []
+    store_descriptions: List[str] = []
 
     for app_id in sorted(aggregate.keys(), key=int):
         description_content = aggregate[app_id][description_label]
@@ -295,22 +296,42 @@ def concatenate_description_data(
     return
 
 
-def main(use_model_token_delimiters=True):
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Aggregate and concatenate Steam store descriptions.',
+    )
+    parser.add_argument(
+        '--no-delimiters',
+        action='store_true',
+        help='Do not wrap descriptions with GPT-2 model token delimiters.',
+    )
+    parser.add_argument(
+        '--label',
+        choices=['header', 'description', 'detailed_description'],
+        default=None,
+        help='Which description field to concatenate (default: all three).',
+    )
+    parser.add_argument(
+        '--appdetails-folder',
+        default=None,
+        help='Path to the appdetails folder (overrides STEAM_API_APPDETAILS_FOLDER env var).',
+    )
+    return parser.parse_args()
+
+
+def main(use_model_token_delimiters: bool = True) -> None:
     aggregate_game_descriptions_from_steam_data()
-    concatenate_description_data(
-        description_label='header',
-        use_model_token_delimiters=use_model_token_delimiters,
-    )
-    concatenate_description_data(
-        description_label='description',
-        use_model_token_delimiters=use_model_token_delimiters,
-    )
-    concatenate_description_data(
-        description_label='detailed_description',
-        use_model_token_delimiters=use_model_token_delimiters,
-    )
+    labels = ['header', 'description', 'detailed_description']
+    for label in labels:
+        concatenate_description_data(
+            description_label=label,
+            use_model_token_delimiters=use_model_token_delimiters,
+        )
     return
 
 
 if __name__ == '__main__':
-    main()
+    args = parse_args()
+    if args.appdetails_folder:
+        os.environ['STEAM_API_APPDETAILS_FOLDER'] = args.appdetails_folder
+    main(use_model_token_delimiters=not args.no_delimiters)
