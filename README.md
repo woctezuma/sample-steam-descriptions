@@ -17,6 +17,12 @@ This repository contains Python code to sample Steam store descriptions, with th
 pip install -r requirements.txt
 ```
 
+-   To run the notebook locally, install the additional dependencies (including `gpt_2_simple`):
+
+```bash
+pip install -r requirements-notebook.txt
+```
+
 ## Usage
 
 ### Download app details, which include Steam store descriptions
@@ -31,7 +37,19 @@ A data snapshot is available in my [`steam-api-data`](https://github.com/woctezu
 python export_description_data.py
 ```
 
+Optional arguments:
+
+-   `--label {header,description,detailed_description}`: concatenate a single field instead of all three.
+-   `--no-delimiters`: do not wrap descriptions with GPT-2 model token delimiters.
+-   `--appdetails-folder PATH`: path to the appdetails folder (overrides the `STEAM_API_APPDETAILS_FOLDER` environment variable).
+
 A data snapshot is available in [`data/`](data/).
+
+### Run the tests
+
+```bash
+python -m unittest -v
+```
 
 ### Fine-tune a pre-trained GPT-2 model
 
